@@ -33,9 +33,9 @@ the selected game; **Update all** does every one.
 
 With **Show changes first** ticked, it lists what will change (changed, new and removed
 files) and asks before touching anything. An update that would remove most of a folder
-always asks, in case the wrong folder was picked. If a file can't be replaced (the game
-or Unity is using it, say), nothing is changed. The last five updates of each game are
-backed up in `%APPDATA%\GameUpdater\backups`.
+always asks, in case the wrong folder was picked. Hidden and read-only files are replaced
+like any other. If a file can't be replaced (the game or Unity is using it, say), nothing
+is changed. The last five updates of each game are backed up in `%APPDATA%\GameUpdater\backups`.
 
 Unity can stay open while it updates; it picks up the new scripts when you switch back
 to it.

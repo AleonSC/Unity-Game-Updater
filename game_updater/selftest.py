@@ -5,6 +5,7 @@ Exit code 0 if every check passed. Used by the build workflow.
 
 import os
 import shutil
+import stat
 import tempfile
 import traceback
 import zipfile
@@ -109,6 +110,30 @@ def run(report_path):
         assert _read(dst) == {"a.txt": "old a", "b.txt": "old b", "c.txt": "old c"}, _read(dst)
         return f"a failed update was put back ({message[:60]}...)"
 
+    def hidden_files():
+        src, dst, data = (os.path.join(work, d) for d in ("src4", "dst4", "data4"))
+        _write(src, {"a.png.meta": "new", "b.png.meta": "new"})
+        old = {"a.png.meta": "old", "b.png.meta": "old", "gone.png.meta": "old"}
+        _write(dst, old)
+        hidden, read_only = os.path.join(dst, "a.png.meta"), os.path.join(dst, "b.png.meta")
+        os.chmod(read_only, stat.S_IREAD)
+        windows = os.name == "nt"
+        if windows:
+            sync._set_hidden(hidden, True)
+            sync._set_hidden(os.path.join(dst, "gone.png.meta"), True)
+            try:  # what an update ran into before it cleared the flag
+                open(hidden, "w").close()
+                raise AssertionError("Windows replaced a hidden file, so this tests nothing")
+            except PermissionError:
+                pass
+        sync.apply(sync.make_plan(src, dst, mirror=True), data, "t4", {})
+        assert _read(dst) == {"a.png.meta": "new", "b.png.meta": "new"}, _read(dst)
+        assert sync._is_hidden(hidden) == windows, "no longer hidden"
+        sync.undo(data, "t4")
+        assert _read(dst) == old, _read(dst)
+        assert sync._is_hidden(hidden) == windows, "no longer hidden after undo"
+        return ("hidden and" if windows else "(hidden is Windows only)") + " read-only files replaced and put back"
+
     def guards():
         assert sync.check_target(os.path.abspath(os.sep), False)
         assert sync.check_target(os.path.join(os.path.expanduser("~"), "Desktop"), True)
@@ -162,6 +187,7 @@ def run(report_path):
     check("GitHub links", links)
     check("Unity folder sync", unity_mirror)
     check("failed update rolled back", rollback)
+    check("hidden files", hidden_files)
     check("safety checks", guards)
     check("Unity checks", unity_checks)
     check("download from GitHub", live_github)

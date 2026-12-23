@@ -7,9 +7,12 @@ use, say), what was done is put back.
 
 Unity keeps a .meta file next to every asset and folder. Repos often leave
 them out, so when mirroring, a .meta file stays as long as the thing it
-belongs to is still in the repo, and goes with it when it's removed.
+belongs to is still in the repo, and goes with it when it's removed. Projects
+set to "Hidden Meta Files" have them hidden: they're replaced all the same, and
+stay hidden.
 """
 
+import ctypes
 import fnmatch
 import json
 import os
@@ -175,16 +178,41 @@ def _backup_root(data_dir, entry_id):
     return os.path.join(data_dir, "backups", entry_id)
 
 
+def _set_hidden(path, hidden):
+    """Windows only. If it fails, so will replacing the file, which reports the problem."""
+    flags = os.stat(path).st_file_attributes & ~stat.FILE_ATTRIBUTE_HIDDEN
+    if hidden:
+        flags |= stat.FILE_ATTRIBUTE_HIDDEN
+    ctypes.windll.kernel32.SetFileAttributesW(path, flags or stat.FILE_ATTRIBUTE_NORMAL)
+
+
+def _is_hidden(path):
+    return os.name == "nt" and bool(os.stat(path).st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN)
+
+
+def _allow_writing(path):
+    if not os.access(path, os.W_OK):
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+
+
 def _copy(src, dst):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    if os.path.exists(dst) and not os.access(dst, os.W_OK):
-        os.chmod(dst, stat.S_IWRITE | stat.S_IREAD)  # read-only files can't be replaced
-    shutil.copy2(src, dst)
+    hidden = False
+    if os.path.exists(dst):  # Windows won't replace read-only or hidden files
+        _allow_writing(dst)
+        hidden = _is_hidden(dst)
+    if not hidden:
+        shutil.copy2(src, dst)
+        return
+    _set_hidden(dst, False)
+    try:
+        shutil.copy2(src, dst)
+    finally:
+        _set_hidden(dst, True)
 
 
 def _remove(path):
-    if not os.access(path, os.W_OK):
-        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    _allow_writing(path)
     os.remove(path)
 
 
