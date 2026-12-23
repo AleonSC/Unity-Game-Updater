@@ -5,7 +5,6 @@ updates itself by running the new installer silently, which replaces the files
 and starts the app again. A portable copy just points to the release page.
 """
 
-import json
 import os
 import subprocess
 import sys
@@ -15,7 +14,7 @@ import urllib.request
 from .version import __version__
 
 REPO = "AleonSC/unity-game-updater"
-LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+RELEASES_URL = f"https://github.com/{REPO}/releases"
 SETUP_NAME = "GameUpdater-Setup.exe"
 INSTALL_MARKER = "install.ini"  # written next to the exe by the installer
 TIMEOUT = 15  # seconds
@@ -39,28 +38,29 @@ def is_installed():
     return os.path.exists(os.path.join(os.path.dirname(sys.executable), INSTALL_MARKER))
 
 
-def _get(url):
-    request = urllib.request.Request(url, headers={
-        "User-Agent": f"GameUpdater/{__version__}", "Accept": "application/vnd.github+json"})
+def _open(url, method="GET"):
+    request = urllib.request.Request(url, method=method, headers={
+        "User-Agent": f"GameUpdater/{__version__}"})
     return urllib.request.urlopen(request, timeout=TIMEOUT)
 
 
 def check():
     """The newest release if it's newer than this one, else None.
 
-    Returns {"version", "page", "setup_url", "size"} (setup_url may be None).
-    Raises OSError (or ValueError) if GitHub can't be reached or answers oddly.
+    Returns {"version", "page", "setup_url"}. Raises OSError if GitHub can't be reached.
+
+    The website sends /releases/latest on to the newest release's page, whose address
+    ends in its version. Unlike the API, that doesn't count towards GitHub's limit on
+    checks, which a long list of games can use up.
     """
-    with _get(LATEST_URL) as response:
-        release = json.load(response)
-    latest = parse_version(release.get("tag_name", ""))
-    current = parse_version(__version__)
+    with _open(f"{RELEASES_URL}/latest", "HEAD") as response:
+        page = response.geturl()
+    tag = page.rsplit("/", 1)[-1]
+    latest, current = parse_version(tag), parse_version(__version__)
     if latest is None or current is None or latest <= current:
         return None
-    setup = next((a for a in release.get("assets", []) if a.get("name") == SETUP_NAME), None)
-    return {"version": release["tag_name"].lstrip("vV"), "page": release.get("html_url"),
-            "setup_url": setup and setup.get("browser_download_url"),
-            "size": setup and setup.get("size")}
+    return {"version": tag.lstrip("vV"), "page": page,
+            "setup_url": f"{RELEASES_URL}/download/{tag}/{SETUP_NAME}"}
 
 
 def download(update, on_progress=None, should_cancel=None):
@@ -69,8 +69,8 @@ def download(update, on_progress=None, should_cancel=None):
     Returns None if cancelled; raises OSError if the download fails.
     """
     path = os.path.join(tempfile.mkdtemp(prefix="gameupdater-update-"), SETUP_NAME)
-    with _get(update["setup_url"]) as response, open(path, "wb") as f:
-        total = int(response.headers.get("Content-Length") or update.get("size") or 0)
+    with _open(update["setup_url"]) as response, open(path, "wb") as f:
+        total = int(response.headers.get("Content-Length") or 0)
         done = 0
         while True:
             if should_cancel and should_cancel():

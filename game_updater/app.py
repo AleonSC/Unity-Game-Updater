@@ -97,12 +97,9 @@ class GameUpdaterApp:
         self.ask.trace_add("write", lambda *_: theme.save_setting("ask", self.ask.get()))
         self.status = tk.StringVar()
         self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=4)
-        self.new_release = None
         self._build()
         self._refresh_list()
         self.check_all()
-        if self_update.can_update():
-            threading.Thread(target=self._check_self_update, daemon=True).start()
 
     # ------------------------------------------------------------- basics
     def github(self):
@@ -188,7 +185,10 @@ class GameUpdaterApp:
         bar.pack(fill="x", pady=(8, 0))
         self.cancel_btn = ttk.Button(bar, text="Cancel", command=self.cancel)
         self.progress = ttk.Progressbar(bar, maximum=1.0, length=180)
-        self.self_update_btn = ttk.Button(bar, command=self.install_self_update)
+        self.self_update_btn = ttk.Button(bar, text="Update Game Updater", command=self.update_self)
+        if self_update.can_update():
+            self.self_update_btn.pack(side="right", padx=(10, 0))
+        Tooltip(self.self_update_btn, "Get the newest version of this app and start it again")
         ttk.Label(bar, textvariable=self.status, style="Muted.TLabel", width=1).pack(
             side="left", fill="x", expand=True)
 
@@ -319,6 +319,8 @@ class GameUpdaterApp:
     def check_all(self):
         for e in self.entries:
             self.check(e)
+        if self_update.can_update():
+            self._check_self_update()
 
     def check(self, e, then=None):
         """Find the latest version of e in the background; then(found or None) after."""
@@ -546,38 +548,72 @@ class GameUpdaterApp:
         self.status.set(f"{e['name']}: last update undone.")
 
     # ------------------------------------------------------- self update
-    def _check_self_update(self):
-        try:
-            found = self_update.check()
-        except (OSError, ValueError, KeyError):
-            return
+    def _check_self_update(self, then_install=False):
+        """Look for a newer Game Updater in the background and name it on the button."""
+        def work():
+            try:
+                found, error = self_update.check(), None
+            except OSError as err:
+                found, error = None, err
+            self.from_thread(lambda: self._self_update_checked(found, error, then_install))
+
+        self.pool.submit(work)
+
+    def _self_update_checked(self, found, error, then_install):
         if found:
-            self.from_thread(lambda: self._self_update_found(found))
-
-    def _self_update_found(self, found):
-        self.new_release = found
-        self.self_update_btn.config(text=f"Update Game Updater to {found['version']}")
-        self.self_update_btn.pack(side="right", padx=(10, 0))
-
-    def install_self_update(self):
-        found = self.new_release
-        if not self_update.is_installed() or not found["setup_url"]:
-            webbrowser.open(found["page"])
+            self.self_update_btn.config(text=f"Update Game Updater to {found['version']}")
+        if not then_install:
             return
+        self.self_update_btn.config(state="normal")
         if self.busy:
+            self.status.set("Update Game Updater once the games are done.")
+        elif found:
+            self._install_self_update(found)
+        elif error:
+            self.status.set(f"Couldn't look for a new Game Updater: {error}")
+        else:
+            self.status.set(f"Game Updater {__version__} is the newest version.")
+
+    def update_self(self):
+        if self.busy:
+            self.status.set("Update Game Updater once the games are done.")
             return
+        self.self_update_btn.config(state="disabled")
+        self.status.set("Looking for a new Game Updater...")
+        self._check_self_update(then_install=True)
+
+    def _install_self_update(self, found):
+        if not self_update.is_installed():  # a portable copy
+            webbrowser.open(found["page"])
+            self.status.set("This portable copy can't update itself: get the new one from the page that opened.")
+            return
+        self._set_busy(True)  # no game may be updating when the app quits
         self.self_update_btn.config(state="disabled")
         self.status.set("Downloading the new Game Updater...")
 
+        def progress(fraction):
+            self.from_thread(lambda: self.progress.config(value=fraction))
+
         def work():
             try:
-                path = self_update.download(found)
-                self.from_thread(lambda: (self_update.install(path), self.close()))
+                path, error = self_update.download(found, progress, lambda: self.cancel_requested), None
             except OSError as err:
-                self.from_thread(lambda err=err: (self.status.set(f"Couldn't download it: {err}"),
-                                          self.self_update_btn.config(state="normal")))
+                path, error = None, err
+            self.from_thread(lambda: self._self_update_downloaded(path, error))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _self_update_downloaded(self, path, error):
+        if path:
+            try:
+                self_update.install(path)
+                self.close()
+                return
+            except OSError as err:
+                error = err
+        self._set_busy(False)
+        self.self_update_btn.config(state="normal")
+        self.status.set(f"Couldn't update Game Updater: {error}" if error else "Cancelled.")
 
     def close(self):
         self.cancel_requested = True

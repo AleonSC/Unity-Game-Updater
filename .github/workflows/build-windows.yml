@@ -63,6 +63,23 @@ jobs:
           $p = Start-Process -FilePath "$app\GameUpdater.exe" -ArgumentList '--selftest', "$PWD\installed.txt" -Wait -PassThru
           Get-Content installed.txt
           if ($p.ExitCode) { exit $p.ExitCode }
+
+          # Update it in place, as its own button does: same arguments, and the app quits meanwhile
+          $old = Start-Process "$app\GameUpdater.exe" -PassThru
+          Start-Sleep 5
+          if ($old.HasExited) { throw "the installed app doesn't stay open" }
+          $p = Start-Process dist\GameUpdater-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS' -PassThru
+          $null = $p.Handle
+          $old | Stop-Process
+          if (-not $p.WaitForExit(120000)) { throw "the update didn't finish" }
+          if ($p.ExitCode) { throw "the update failed: $($p.ExitCode)" }
+          Start-Sleep 5
+          $new = Get-Process GameUpdater -ErrorAction SilentlyContinue
+          if (-not $new) { throw "the app didn't start again after the update" }
+          "updated in place and started again"
+          $new | Stop-Process
+          Start-Sleep 2
+
           Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
           for ($i = 0; $i -lt 60 -and (Test-Path "$app\GameUpdater.exe"); $i++) { Start-Sleep 1 }
           if (Test-Path "$app\GameUpdater.exe") { throw "uninstall left the app behind" }

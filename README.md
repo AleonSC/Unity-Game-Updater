@@ -64,9 +64,9 @@ GitHub token in **Settings...**: a fine-grained token with read-only access to C
 
 Download **GameUpdater-Setup.exe** from the latest release
 (https://github.com/AleonSC/unity-game-updater/releases/latest). It installs for your user
-only (no admin password). When a newer Game Updater is out, a button at the bottom right
-updates it in place. **GameUpdater-portable.zip** runs without installing but can't
-update itself.
+only (no admin password). **Update Game Updater**, at the bottom right, gets the newest
+version, installs it and starts the app again; when there is one, the button says which.
+**GameUpdater-portable.zip** runs without installing but can't update itself.
 
 Every push to the default branch builds a numbered release on GitHub Actions
 (`.github/workflows/build-windows.yml`), after self-testing the app and its installer.

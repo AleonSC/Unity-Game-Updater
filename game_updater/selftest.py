@@ -12,6 +12,7 @@ import zipfile
 from unittest import mock
 
 from . import github
+from . import self_update
 from . import sync
 from .version import __version__
 
@@ -171,6 +172,16 @@ def run(report_path):
         assert os.path.exists(os.path.join(root, "game_updater", "sync.py")), os.listdir(root)
         return f"downloaded main at {head['version'][:7]} ({os.path.getsize(archive)} bytes)"
 
+    def own_update():
+        with mock.patch.object(self_update, "__version__", "0.0.1"):
+            found = self_update.check()
+        assert found, "an old version isn't offered the newest one"
+        with self_update._open(found["setup_url"]) as response:
+            assert response.read(2) == b"MZ", "the installer isn't a program"
+        with mock.patch.object(self_update, "__version__", "9999.0.0"):
+            assert self_update.check() is None, "offered an older version"
+        return f"finds {found['version']} and its installer"
+
     def dark_mode():
         import tkinter as tk
         from . import theme
@@ -191,6 +202,7 @@ def run(report_path):
     check("safety checks", guards)
     check("Unity checks", unity_checks)
     check("download from GitHub", live_github)
+    check("updating the app itself", own_update)
     check("dark mode", dark_mode)
     shutil.rmtree(work, ignore_errors=True)
     with open(report_path, "w", encoding="utf-8") as f:
