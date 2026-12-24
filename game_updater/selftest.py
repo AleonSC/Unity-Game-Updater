@@ -87,6 +87,43 @@ def run(report_path):
         assert "New.cs" not in _read(game)
         return "copied, kept .meta files and protected files, removed stale ones, undid it"
 
+    def leftovers():
+        old, new, game, data = (os.path.join(work, d) for d in ("old5", "new5", "game5", "data5"))
+        _write(old, {"A.cs": "a1", "A.cs.meta": "ma", "Old.cs": "old", "Old.cs.meta": "mo",
+                     "Edited.cs": "e", "Edited.cs.meta": "me", "Gone/D.cs": "d", "Gone/D.cs.meta": "md",
+                     "Gone.meta": "mg", "Shared/E.cs": "e", "Shared.meta": "ms", "Safe.cs": "s",
+                     "Case.cs": "c", "Lost.cs": "l", "Lost.cs.meta": "ml"})
+        _write(new, {"A.cs": "a2", "A.cs.meta": "ma", "case.cs": "c"})
+        entry = "t5"
+        assert sync.load_listing(data, entry, "v1") is None
+        sync.apply(sync.make_plan(old, game), data, entry, {})
+        sync.save_listing(data, entry, "v1", sync.listing(old))
+        assert sync.load_listing(data, entry, "v2") is None, "a listing of another version"
+        # What happens on the PC: Unity's own files, someone's work, a changed script
+        _write(game, {"Main.unity": "scene", "Mine.cs": "mine", "Mine.cs.meta": "mm",
+                      "Shared/Mine.mp3": "music", "Edited.cs": "my edit", "Old.cs.meta": "by Unity",
+                      "Gone/D.cs.meta": "by Unity"})
+        os.remove(os.path.join(game, "Lost.cs"))
+        there = _read(game)
+        plan = sync.make_plan(new, game, protect=["safe.cs"], before=sync.load_listing(data, entry, "v1"))
+        assert plan.delete == ["Gone.meta", "Gone/D.cs", "Gone/D.cs.meta", "Lost.cs.meta", "Old.cs",
+                               "Old.cs.meta", "Shared/E.cs"], plan.delete
+        assert plan.keep == ["Edited.cs"], plan.keep
+        assert "1 kept" in plan.summary(), plan.summary()
+        sync.apply(plan, data, entry, {})
+        after = _read(game)
+        assert not os.path.exists(os.path.join(game, "Gone")), "empty folder left"
+        for rel in ("Main.unity", "Mine.cs", "Mine.cs.meta", "Shared/Mine.mp3", "Shared.meta",
+                    "Edited.cs", "Edited.cs.meta", "Safe.cs"):
+            assert after[rel] == there[rel], rel
+        assert after["A.cs"] == "a2" and "Old.cs" not in after and "Shared/E.cs" not in after, after
+        assert not sync.make_plan(new, game, before=None).delete, "removed something unknown"
+        sync.undo(data, entry)
+        assert _read(game) == there, _read(game)
+        sync.forget(data, entry)
+        assert sync.load_listing(data, entry, "v1") is None
+        return "files deleted from the repo go, your own and changed ones stay, undid it"
+
     def rollback():
         src, dst, data = (os.path.join(work, d) for d in ("src2", "dst2", "data2"))
         _write(src, {"a.txt": "new a", "b.txt": "new b", "c.txt": "new c"})
@@ -197,6 +234,7 @@ def run(report_path):
     check("version", lambda: __version__)
     check("GitHub links", links)
     check("Unity folder sync", unity_mirror)
+    check("files deleted from the repo", leftovers)
     check("failed update rolled back", rollback)
     check("hidden files", hidden_files)
     check("safety checks", guards)

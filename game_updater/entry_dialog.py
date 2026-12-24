@@ -108,13 +108,13 @@ class EntryDialog(tk.Toplevel):
         ttk.Button(target, text="Browse...", command=self._browse).pack(side="left", padx=(6, 0))
         row += 1
 
-        mirror = ttk.Checkbutton(main, text="Remove files that are no longer in the repo",
+        mirror = ttk.Checkbutton(main, text="Remove everything that isn't in the repo",
                                  variable=v["mirror"])
         mirror.grid(row=row, column=1, sticky="w", pady=(8, 2))
-        Tooltip(mirror, "Keeps the folder an exact copy, so renamed or deleted files don't "
-                        "linger (in Unity, stale scripts cause compile errors). Unity's .meta "
-                        "files stay for everything that's still there. Removed files are "
-                        "backed up, so Undo brings them back.")
+        Tooltip(mirror, "Keeps the folder an exact copy: your own files in it go too, and what "
+                        "Unity made there. Not needed for files deleted from the repo: an update "
+                        "always removes those, unless you changed them. Removed files are backed "
+                        "up, so Undo brings them back.")
         row += 1
 
         label("Never touch")

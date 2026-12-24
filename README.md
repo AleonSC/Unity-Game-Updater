@@ -19,9 +19,9 @@ the branch and folder too. Then:
   unpacked, other files copied as they are).
 - **Folder in the repo:** copy just this folder, e.g. `Assets/Scripts`. Blank copies everything.
 - **Copy into:** the folder on your PC, e.g. your Unity project's `Assets\Scripts`.
-- **Remove files that are no longer in the repo:** keeps the folder an exact copy, so
-  renamed or deleted scripts don't linger and cause compile errors. Unity's `.meta`
-  files stay for everything that's still there, and go with the files that are removed.
+- **Remove everything that isn't in the repo:** keeps the folder an exact copy, so your own
+  files in it go too. Leave it off for a whole Unity project: it would remove what Unity made,
+  such as `Library`. Files deleted from the repo don't need it (see below).
 - **Never touch:** files or folders that are never changed or removed, e.g.
   `settings.ini; saves/*; *.cfg`.
 
@@ -30,6 +30,11 @@ the branch and folder too. Then:
 It checks for updates when it starts (or press **Check** / F5). The list shows what's
 installed, the latest version and whether it's up to date. **Update** (or Enter) updates
 the selected game; **Update all** does every one.
+
+Files that were renamed or deleted in the repo are removed from the folder too, with their
+`.meta` files, so old scripts don't linger and stop Unity compiling. Only files that came
+from the repo are: your own stay, and so do ones you changed since (it says so). It knows
+which those are from the version that's installed.
 
 With **Show changes first** ticked, it lists what will change (changed, new and removed
 files) and asks before touching anything. An update that would remove most of a folder

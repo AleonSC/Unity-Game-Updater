@@ -272,7 +272,7 @@ class GameUpdaterApp:
         else:
             self.entries[self.entries.index(old)] = entry
         if entry.get("installed") is None:
-            sync.forget_backups(theme.data_dir(), entry["id"])
+            sync.forget(theme.data_dir(), entry["id"])
         self._save()
         self._refresh_list()
         self.tree.selection_set(entry["id"])
@@ -286,7 +286,7 @@ class GameUpdaterApp:
                                              "stay where they are."):
             return
         self.entries.remove(e)
-        sync.forget_backups(theme.data_dir(), e["id"])
+        sync.forget(theme.data_dir(), e["id"])
         self._save()
         self.tree.selection_set(())
         self._refresh_list()
@@ -418,14 +418,37 @@ class GameUpdaterApp:
                     os.makedirs(root)
                     shutil.move(archive, os.path.join(root, name))
                 source = sync.source_folder(root, e.get("subfolder", ""))
+                files = sync.listing(source)
                 plan = sync.make_plan(source, e["target"], e.get("mirror", False),
-                                      sync.protected_patterns(e.get("protect", "")))
+                                      sync.protected_patterns(e.get("protect", "")),
+                                      self._files_before(e, hub, temp))
+                plan.files = files
                 self.from_thread(lambda: self._planned(e, found, plan, temp))
             except (github.GitHubError, sync.SyncError, OSError, zipfile.BadZipFile) as err:
                 shutil.rmtree(temp, ignore_errors=True)
                 self.from_thread(lambda err=err: self._update_failed(e, err))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _files_before(self, e, hub, temp):
+        """What the installed version put in the folder, or None if that can't be found out."""
+        installed = e.get("installed")
+        if not installed or e.get("mirror"):
+            return None
+        files = sync.load_listing(theme.data_dir(), e["id"], installed["version"])
+        if files is not None or e["mode"] != "branch":
+            return files
+        # Installed by a Game Updater that didn't remember it, or put back by Undo
+        archive = os.path.join(temp, "before.zip")
+        try:
+            done = hub.download(hub.zip_url(e["repo"], installed["version"]), archive,
+                                should_cancel=lambda: self.cancel_requested)
+            if done:
+                root = sync.unpack(archive, os.path.join(temp, "before"))
+                return sync.listing(sync.source_folder(root, e.get("subfolder", "")))
+        except (github.GitHubError, sync.SyncError, OSError, zipfile.BadZipFile):
+            return None  # that version is no longer on GitHub: only copy
+        raise sync.SyncError("Cancelled.")
 
     def _planned(self, e, found, plan, temp):
         e["_state"] = None
@@ -436,7 +459,7 @@ class GameUpdaterApp:
             return
         if plan.empty:
             shutil.rmtree(temp, ignore_errors=True)
-            self._installed(e, found)
+            self._installed(e, found, plan)
             self.status.set(f"{e['name']}: already up to date.")
             self._check_unity(e)
             self._next_in_queue()
@@ -478,7 +501,7 @@ class GameUpdaterApp:
         if error:
             self._update_failed(e, error)
             return
-        self._installed(e, found)
+        self._installed(e, found, plan)
         self.status.set(f"{e['name']}: updated ({plan.summary()})."
                         + (" Switch to Unity to load the changes." if sync.unity_project(
                             e["target"]) else ""))
@@ -508,7 +531,11 @@ class GameUpdaterApp:
                 "keeps running the old code. Delete those old copies in Unity's Project window "
                 "(after checking they're not something you changed yourself).")
 
-    def _installed(self, e, found):
+    def _installed(self, e, found, plan):
+        try:
+            sync.save_listing(theme.data_dir(), e["id"], found["version"], plan.files)
+        except OSError:
+            pass  # the next update looks it up on GitHub
         e["installed"] = {k: found[k] for k in ("version", "date", "message")}
         e["_error"] = None
         self._save()
@@ -653,7 +680,8 @@ class ChangesDialog(tk.Toplevel):
         tree.configure(yscrollcommand=scroll.set)
         tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="left", fill="y")
-        for rels, word in ((plan.change, "changed"), (plan.add, "new"), (plan.delete, "removed")):
+        for rels, word in ((plan.change, "changed"), (plan.add, "new"), (plan.delete, "removed"),
+                           (plan.keep, "kept")):
             for rel in rels:
                 tree.insert("", "end", text=rel, values=(word,))
         buttons = ttk.Frame(main)

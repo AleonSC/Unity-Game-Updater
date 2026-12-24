@@ -1,9 +1,14 @@
 """Copying a downloaded version into a folder safely.
 
-An update is worked out first as a Plan (what's new, changed and, when
-mirroring, no longer in the repo), then applied with everything it replaces or
-removes backed up, so it can be undone. If applying fails halfway (a file in
-use, say), what was done is put back.
+An update is worked out first as a Plan (what's new, changed and no longer in
+the repo), then applied with everything it replaces or removes backed up, so it
+can be undone. If applying fails halfway (a file in use, say), what was done is
+put back.
+
+What each version put in the folder is remembered (a listing: its files and
+their hashes). So an update can take out what has gone from the repo since, and
+nothing else: files that never came from it stay, and so do ones that were
+changed on this PC. Mirroring also removes everything that isn't in the repo.
 
 Unity keeps a .meta file next to every asset and folder. Repos often leave
 them out, so when mirroring, a .meta file stays as long as the thing it
@@ -14,6 +19,7 @@ stay hidden.
 
 import ctypes
 import fnmatch
+import hashlib
 import json
 import os
 import shutil
@@ -104,10 +110,47 @@ def _same(a, b):
                 return True
 
 
+def _digest(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def listing(folder):
+    """Every file under folder and the hash of what's in it: {'a/b.txt': hash}."""
+    return {rel: _digest(os.path.join(folder, rel)) for rel in sorted(_walk(folder)[0])}
+
+
+def _listing_path(data_dir, entry_id):
+    return os.path.join(data_dir, "installed", entry_id + ".json")
+
+
+def save_listing(data_dir, entry_id, version, files):
+    """Remember what this version of the repo put in the folder."""
+    path = _listing_path(data_dir, entry_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"version": version, "files": files}, f)
+    os.replace(path + ".tmp", path)
+
+
+def load_listing(data_dir, entry_id, version):
+    """What this version put in the folder, or None if that isn't known."""
+    try:
+        with open(_listing_path(data_dir, entry_id), encoding="utf-8") as f:
+            saved = json.load(f)
+        return dict(saved["files"]) if saved["version"] == version else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 class Plan:
     def __init__(self, source, target):
         self.source, self.target = source, target
         self.add, self.change, self.delete = [], [], []
+        self.keep = []  # gone from the repo, but changed on this PC
         self.unchanged = 0
         self.target_files = 0  # how many files the target had
 
@@ -121,15 +164,21 @@ class Plan:
                             (len(self.delete), "removed")):
             if count:
                 parts.append(f"{count} {word}")
+        if self.keep:
+            parts.append(f"{len(self.keep)} kept that the repo no longer has, because you changed "
+                         f"{'it' if len(self.keep) == 1 else 'them'}")
         return ", ".join(parts) if parts else "nothing to change"
 
     def drastic(self):
-        """Mirroring would remove most of what's there: probably the wrong folder."""
+        """It would remove most of what's there: probably the wrong folder."""
         return len(self.delete) >= 10 and len(self.delete) > self.target_files * 0.5
 
 
-def make_plan(source, target, mirror=False, protect=()):
-    """Work out what copying source over target changes."""
+def make_plan(source, target, mirror=False, protect=(), before=None):
+    """Work out what copying source over target changes.
+
+    before is the listing of the version that's there now, if it's known.
+    """
     plan = Plan(source, target)
     src_files, src_dirs = _walk(source)
     dst_files, _ = _walk(target) if os.path.isdir(target) else (set(), set())
@@ -154,7 +203,46 @@ def make_plan(source, target, mirror=False, protect=()):
             if low.endswith(".meta") and low[:-5] in src_lower:
                 continue  # Unity's file for something that's still there
             plan.delete.append(rel)
+    elif before:
+        _plan_leftovers(plan, before, src_lower, {d.lower() for d in src_dirs}, dst_lower, protect)
     return plan
+
+
+def _parents(rel):
+    """'a/b/c.txt' -> 'a/b', 'a'"""
+    while "/" in rel:
+        rel = rel.rsplit("/", 1)[0]
+        yield rel
+
+
+def _plan_leftovers(plan, before, src_lower, src_dirs, dst_lower, protect):
+    """Remove what the version that's there now brought and the new one no longer has.
+
+    .meta files are Unity's, which may have rewritten or made them: they don't
+    count as changed, and go with the file or folder they belong to.
+    """
+    before = {rel.lower(): digest for rel, digest in before.items()}
+    gone = set()
+    for low, digest in before.items():
+        rel = dst_lower.get(low)
+        if rel is None or low in src_lower or low.endswith(".meta") or _is_protected(rel, protect):
+            continue
+        if _digest(os.path.join(plan.target, rel)) == digest:
+            gone.add(low)
+        else:
+            plan.keep.append(rel)
+    stays = {d for low in dst_lower if low not in gone and not low.endswith(".meta")
+             for d in _parents(low)}
+    emptied = {d for low in gone for d in _parents(low)} - stays - src_dirs
+    for low, rel in dst_lower.items():
+        if not low.endswith(".meta") or low in src_lower or _is_protected(rel, protect):
+            continue
+        owner = low[:-5]
+        orphan = low in before and not os.path.exists(os.path.join(plan.target, rel[:-5]))
+        if owner in gone or owner in emptied or (orphan and owner not in src_lower):
+            gone.add(low)
+    plan.delete = sorted(dst_lower[low] for low in gone)
+    plan.keep.sort()
 
 
 def check_target(target, mirror):
@@ -345,8 +433,13 @@ def undo(data_dir, entry_id):
     return manifest
 
 
-def forget_backups(data_dir, entry_id):
+def forget(data_dir, entry_id):
+    """Drop the backups and what's known about the installed version."""
     shutil.rmtree(_backup_root(data_dir, entry_id), ignore_errors=True)
+    try:
+        os.remove(_listing_path(data_dir, entry_id))
+    except OSError:
+        pass
 
 
 # -------------------------------------------------------------------- Unity
